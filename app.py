@@ -9,6 +9,10 @@ def main():
     style_background_dashboard()
     style_background_home()
     style_base_layout()
+    st.set_page_config(
+        page_title="SnapClass- Making Attendance Faster Using AI",
+        page_icon="https://i.ibb.co/YTYGn5qV/logo.png"
+    )
     # st.header("this is header")
     # col1,col2=st.columns(2,gap='small')
     # with col1:

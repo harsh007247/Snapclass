@@ -5,9 +5,11 @@ from src.components.footer import footer_dashboard
 from src.pipeline.face_pipeline import predict_attendance,get_all_students,getface_embeddings,train_classifier
 from src.pipeline.voice_pipeline import get_voice_embedding
 from src.database.db import create_student,get_student_attendance,get_students_subjects,unenroll_students_to_subject
-from src.components.dialogue_enroll import enroll_dialogue
+from src.components.dialogue_enroll import enroll_dialog
 from src.components.subject_card import subject_card
 
+import io
+import wave
 import numpy as np
 from PIL import Image
 import time
@@ -34,7 +36,7 @@ def student_dashboard():
         st.header("Your Enrolled Subjects")
     with c2:
         if st.button("Enroll In subject",type='primary',width='stretch'):
-            enroll_dialogue()
+            enroll_dialog()
     st.divider()
 
     with st.spinner("Loading Your enrolled subjects"):
@@ -60,8 +62,8 @@ def student_dashboard():
 
 
         stats = stats_map.get(sid,{"total":0, "attended": 0} )
-        def unenroll_button():
-                if st.button("Unenroll from tihs course", type='tertiary', width='stretch', icon=':material/delete_forever:'):
+        def unenroll_button(subject_id):
+                if st.button("Unenroll from tihs course", type='tertiary', width='stretch', icon=':material/delete_forever:',key=f"unenroll_{subject_id}"):
                     unenroll_students_to_subject(student_id, sid)
                     st.toast(f'Unenrolled from {sub['name']} successfully!')
                     st.rerun()
@@ -76,7 +78,7 @@ def student_dashboard():
                     ('📅', 'Total', stats['total']),
                     ('✅', 'Attended', stats['attended']),
                 ],
-                footer_callback=unenroll_button
+                footer_callback=unenroll_button(sub['subject_id'])
             )
     footer_dashboard()
 def student_screen():
@@ -95,34 +97,49 @@ def student_screen():
             st.session_state['login_type']=None
             st.rerun()
 
-    st.space()
-    st.space()
     st.header("Login Using Face ID",text_alignment='center')
+    st.space()
+    st.space()
+    show_registration=False
     photo_source=st.camera_input("POSITION YOUR FACE IN THE CENTER")
+    photo_bytes=None
     if photo_source:
-        img= np.array(Image.open(photo_source))
-        with st.spinner("AI is Scanning"):
-            detected,all_ids,num_faces=predict_attendance(img)
-            if num_faces==0:
-                st.warning("face not Found")
-            elif num_faces>1:
-                st.warning("Multiple faces found")
-            else:
-                if detected:
-                    student_id=list(detected.keys())[0]
-                    all_students=get_all_students()
-                    student= next((s for s in all_students if s['student_id']==student_id),None)
+        photo_bytes=photo_source.getvalue()
+        photo_id=(getattr(photo_source,"file_id",None),len(photo_bytes))
+        if st.session_state.get("student_face_scan_id")!=photo_id:
+            img=np.array(Image.open(io.BytesIO(photo_bytes)).convert("RGB"))
+            with st.spinner("AI is Scanning"):
+                detected,all_ids,num_faces=predict_attendance(img)
+                st.session_state.student_face_scan_id=photo_id
+                st.session_state.student_face_scan_result=(detected,num_faces)
 
-                    if student:
-                        st.session_state.is_logged_in=True
-                        st.session_state.user_role='student'
-                        st.session_state.student_data=student
-                        st.toast(f"Welcome Back {student['name'] }👏")
-                        time.sleep(2)
-                        st.rerun()
-                else:
-                    st.info("face nnot recognizerd! may be you are new")
-                    show_registration=True
+        detected,num_faces=st.session_state.student_face_scan_result
+        if num_faces==0:
+            st.warning("face not Found")
+        elif num_faces>1:
+            st.warning("Multiple faces found")
+        else:
+            if detected:
+                student_id=list(detected.keys())[0]
+                all_students=get_all_students()
+                student= next((s for s in all_students if s['student_id']==student_id),None)
+
+                if student:
+                    st.session_state.is_logged_in=True
+                    st.session_state.user_role='student'
+                    st.session_state.student_data=student
+                    st.session_state.pop("student_face_scan_id",None)
+                    st.session_state.pop("student_face_scan_result",None)
+                    st.toast(f"Welcome Back {student['name'] }👏")
+                    time.sleep(2)
+                    st.rerun()
+            else:
+                st.info("Face Not Recognized! May be you are new")
+                show_registration=True
+    else:
+        st.session_state.pop("student_face_scan_id",None)
+        st.session_state.pop("student_face_scan_result",None)
+
     if show_registration:
         with st.container(border=True):
             st.header("REGISTER NEW PROFILE") 
@@ -132,27 +149,54 @@ def student_screen():
             audio_data=None
 
             try:
-                audio_data=st.audio_input("record a short phrase like I am a Present, My name is Harsh")
-            except Exception:
-                st.error("audio recording failed")
+                audio_data=st.audio_input(
+                    "record a short phrase like I am a Present, My name is Harsh",
+                    sample_rate=None,
+                    key="student_voice_input",
+                )
+            except Exception as e:
+                st.error(f"audio recording failed: {e}")
+
+            audio_bytes=None
+            if audio_data is not None:
+                audio_bytes=audio_data.getvalue()
+                if len(audio_bytes) > 44:
+                    st.audio(audio_bytes, format="audio/wav")
+                    try:
+                        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+                            raw_frames = wf.readframes(wf.getnframes())
+                            if wf.getsampwidth() == 2 and raw_frames:
+                                samples = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float32) / 32768.0
+                                rms = float(np.sqrt(np.mean(samples ** 2)))
+                                if rms < 0.001:
+                                    st.warning("Recorded audio looks silent. Please check your microphone permission, selected input device, and mic volume, then record again.")
+                    except Exception:
+                        pass
+                else:
+                    st.warning("No audio was captured. Please check your microphone and try recording again.")
 
             if st.button("create Account",type='primary'):
                 if new_name:
                     with st.spinner("creating profile.."):
-                        img=np.array(Image.open(photo_source))
+                        img=np.array(Image.open(io.BytesIO(photo_bytes)).convert("RGB"))
                         encodings=getface_embeddings(img)
                         if encodings:
                             face_emd=encodings[0].tolist()
 
                             voice_emb=None
-                            if audio_data:
-                                voice_emd=get_voice_embedding(audio_data.read())
+                            if audio_bytes and len(audio_bytes) > 44:
+                                voice_emb=get_voice_embedding(audio_bytes)
+                                if voice_emb is None:
+                                    st.warning("Voice embedding could not be generated. Please re-record your voice or clear the recording to continue without voice.")
+                                    st.stop()
                             response_data= create_student(new_name,face_embedding=face_emd,voice_embedding=voice_emb)
                             if response_data:
                                 train_classifier()
                                 st.session_state.is_logged_in=True
                                 st.session_state.user_role='student'
                                 st.session_state.student_data=response_data[0]
+                                st.session_state.pop("student_face_scan_id",None)
+                                st.session_state.pop("student_face_scan_result",None)
                                 st.toast(f"profile Created ,HI {new_name}")
                                 time.sleep(2)
                                 st.rerun()

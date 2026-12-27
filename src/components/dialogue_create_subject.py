@@ -4,7 +4,7 @@ from src.database.config import supabase
 from src.database.db import create_subject
 
 @st.dialog("Create a New Subject")
-def create_subject_dialogue(teacher_id):
+def create_subject_dialog(teacher_id):
     st.write("Enter the details of new subject")
     sub_id=st.text_input("Subject Code",placeholder="C501")
     sub_name=st.text_input("Subject Name",placeholder="Python")

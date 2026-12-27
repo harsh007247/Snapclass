@@ -4,7 +4,7 @@ from src.database.config import supabase
 from src.database.db import enroll_students_to_subject
 
 @st.dialog("Enroll In Subject")
-def enroll_dialogue():
+def enroll_dialog():
     st.write("Enter The Subject Code provided By Your Teacher To Enroll")
     join_code= st.text_input("Subject Code",placeholder="IT101")
     if st.button("Enroll Now",type="primary",width='stretch'):

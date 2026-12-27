@@ -1,11 +1,19 @@
 import streamlit as st
+import numpy as np
+import pandas as pd
+from src.database.config import supabase
 from src.ui.base_layout import style_background_dashboard,style_base_layout
 from src.components.header import header_dashboard
 from src.components.footer import footer_dashboard
-from src.database.db import teacher_check_exist,create_teacher,teacher_login,get_teacher_subjects,delete_subject
-from src.components.dialogue_create_subject import create_subject_dialogue
-from src.components.dialogue_share_subject import share_subject_dialogue
+from src.database.db import teacher_check_exist,create_teacher,teacher_login,get_teacher_subjects,delete_subject,get_attendance_for_teacher
+from src.components.dialogue_create_subject import create_subject_dialog
+from src.components.dialog_add_photos import add_photos_dialog
+from src.components.dialogue_share_subject import share_subject_dialog
+from src.components.result_attendance_dialog import attendance_result_dialog
+from src.components.dialog_attendance_voice import voice_attendance_dialog
 from src.components.subject_card import subject_card
+from src.pipeline.face_pipeline import predict_attendance
+from datetime import datetime
 def teacher_screen():
     style_background_dashboard()
     style_base_layout()
@@ -87,15 +95,96 @@ def teacher_dashboard():
     footer_dashboard()
 
 def teacher_tab_take_attendance():
+    teacher_id=st.session_state.teacher_data['teacher_id']
     st.header("Take AI attendance")
+
+    if 'attendance_images' not in st.session_state:
+        st.session_state.attendance_images=[]
+
+    subjects=get_teacher_subjects(teacher_id)
+    if not subjects:
+        st.warning("you haven't creaed any subjects yet! Please create one to begin")
+        return 
+
+    subject_options={f"{s['name']} - {s['subject_code']}": s['subject_id'] for s in subjects}
+
+    col1,col2=st.columns(2,vertical_alignment='bottom')
+    with col1:
+        selected_subect_labels=st.selectbox('select subject', options=list(subject_options.keys()))
+
+    with col2:
+        if st.button('Add Photos', type='primary',width='stretch',icon=':material/photo_prints:'):
+            add_photos_dialog()
+    selected_subjects_id=subject_options[selected_subect_labels]
+
+    st.divider()
+    if st.session_state.attendance_images:
+        st.header("Added Photos")
+        gallery_cols=st.columns(4)
+
+    for idx,img in enumerate(st.session_state.attendance_images):
+        with gallery_cols[idx %4]:
+            st.image(img,width='stretch',caption=f'photo{idx+1}')
+    c1,c2,c3= st.columns(3)
+    has_photos=bool(st.session_state.attendance_images)
+    with c1:
+        if st.button("clear all photos",width='stretch',type='tertiary',icon=':material/delete:',disabled=not has_photos):
+            st.session_state.attendance_images=[]
+            st.rerun() 
+    with c2:
+        if st.button("Run face analysis",width='stretch',type='secondary',icon=':material/analytics:',disabled=not has_photos):
+            with st.spinner("Deep scanning classroom photos"):
+                all_detected_id={}
+                for idx,img in enumerate(st.session_state.attendance_images):
+                    img_np=np.array(img.convert('RGB'))
+                    detected,_,_= predict_attendance(img_np)
+
+                    if detected:
+                        for sid in detected.keys():
+                            student_id=int(sid)
+
+                            all_detected_id.setdefault(student_id,[]).append(f"photos {idx+1}")
+                enrolled_res=supabase.table("subject_students").select("*,students(*)").eq('subject_id',selected_subjects_id).execute()
+                enrolled_students=enrolled_res.data
+
+                results, attendance_to_log=[],[]
+                if not enrolled_students:
+                    st.warning("No student enrolled in this course")
+                else:
+                    # current_timestamp=datetime.now().strftime("%y-%m-%dT%H:%M:%S")
+                    current_timestamp = datetime.now().isoformat()
+                    for node in enrolled_students:
+                        student=node['students']
+                        sources=all_detected_id.get(int(student['student_id']),[])
+                        is_present=len(sources)>0
+
+                        results.append({
+                            "Name":student['name'],
+                            "ID":student['student_id'],
+                            "source":",".join(sources) if is_present else"-",
+                            "Status": "✅Present" if is_present else "❌ Absent"
+                        })
+
+                        attendance_to_log.append({
+                            "student_id": student['student_id'],
+                            "subject_id":selected_subjects_id,
+                            "timestamp":current_timestamp,
+                            "is_present":bool(is_present)
+                        })
+                attendance_result_dialog(pd.DataFrame(results),attendance_to_log)
+
+    with c3:
+        if st.button("Voice Attendance",width='stretch',type='tertiary',icon=':material/mic:'):
+            voice_attendance_dialog(selected_subjects_id)
+            
 def teacher_tab_manage_subjects():
     teacher_id=st.session_state.teacher_data['teacher_id']
     c1,c2=st.columns(2)
     with c1:
-        st.header("manage subjects")
+        st.header("Manage Subjects")
     with c2:
         if st.button("Create New Subject",width='stretch'):
-            create_subject_dialogue(teacher_id)
+            create_subject_dialog(teacher_id)
 
     #list all subjects
 
@@ -110,7 +199,7 @@ def teacher_tab_manage_subjects():
             def footer_actions(current_sub=sub, idx=i):
                 sub_id = current_sub.get('subject_id', idx)
                 if st.button(f"Share Code {current_sub['name']}", key=f"share__{sub_id}_{idx}", icon=":material/share:", width='stretch'):
-                    share_subject_dialogue(current_sub["name"], current_sub["subject_code"])
+                    share_subject_dialog(current_sub["name"], current_sub["subject_code"])
                 if st.button(f"Delete Subject ({current_sub['name']})", key=f"del__{sub_id}_{idx}", type="tertiary", icon=":material/delete_forever:", width='stretch'):
                     delete_subject(sub_id)
                     st.toast(f"Deleted {current_sub['name']} successfully")
@@ -129,8 +218,59 @@ def teacher_tab_manage_subjects():
     else:
         st.info("NO SUBJECTS FOUND. CREATE ONE ABOVE")
 
+
+
 def teacher_tab_attendance_records():
-    st.header("attendane records")
+    st.header("Attendane Records")
+    teacher_id = st.session_state.teacher_data['teacher_id']
+
+    records = get_attendance_for_teacher(teacher_id)
+
+    if not records:
+        return
+    
+    data = []
+
+    for r in records:
+        ts = r.get('timestamp')
+
+        data.append({
+            "ts_group": ts.split(".")[0] if ts else None,
+            "Time": datetime.fromisoformat(ts).strftime("%Y-%m-%d %I:%M %p") if ts else "N'A",
+            "Subject": r['subjects']['name'],
+            "Subject Code":r['subjects']['subject_code'],
+            "is_present": bool(r.get('is_present', False))
+        })
+
+
+    df = pd.DataFrame(data)
+
+
+
+    summary = (
+        df.groupby(['ts_group', 'Time', 'Subject', 'Subject Code'])
+        .agg(
+            Present_Count = ('is_present', 'sum'),
+            Total_Count =('is_present', 'count')
+        ).reset_index()
+
+    )
+
+    summary['Attendance Stats'] = (
+        "✅ " + summary['Present_Count'].astype(str) + " /"
+        + summary['Total_Count'].astype(str) + ' Students'
+    )
+
+    display_df = ( summary.sort_values(by='ts_group' ,ascending=False)
+                  [['Time', 'Subject', 'Subject Code', 'Attendance Stats']]
+                  )
+    
+    st.dataframe(display_df, width='stretch', hide_index=True)
+
+
+
+
+
 
 def login_teacher(username,password):
     if not username or not password:
