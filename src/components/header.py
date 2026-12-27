@@ -1,3 +1,4 @@
+
 import streamlit as st
 
 
@@ -18,7 +19,7 @@ def header_home():
             }
             .snap-logo-home-title {
                 text-align: center;
-                color: #E0E3FF;
+                color: var(--snap-home-title-color, #E0E3FF);
                 white-space: nowrap;
                 word-break: keep-all;
                 overflow-wrap: normal;
@@ -61,7 +62,7 @@ def header_dashboard():
             }
             .snap-logo-dashboard-title {
                 text-align: left;
-                color: #5865F2;
+                color: var(--snap-dash-title-color, #5865F2);
                 white-space: nowrap;
                 word-break: keep-all;
                 overflow-wrap: normal;

@@ -6,13 +6,11 @@ from src.ui.base_layout import style_background_dashboard,style_base_layout,styl
 from src.components.dialog_auto_enroll import auto_enroll_dialog
 
 def main():
-    style_background_dashboard()
-    style_background_home()
-    style_base_layout()
     st.set_page_config(
         page_title="SnapClass- Making Attendance Faster Using AI",
         page_icon="https://i.ibb.co/YTYGn5qV/logo.png"
     )
+    style_base_layout()
     # st.header("this is header")
     # col1,col2=st.columns(2,gap='small')
     # with col1:
